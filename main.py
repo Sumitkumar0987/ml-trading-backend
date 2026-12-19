@@ -7,16 +7,14 @@ import joblib
 
 app = FastAPI(title="ML Paper Trading API")
 
-# Vercel frontend se API call allow karne ke liye CORS setup
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Production mein yahan apna Vercel URL daal sakte hain
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Saved ML model load karein
 try:
     model = joblib.load("trading_model.pkl")
 except Exception as e:
@@ -33,8 +31,8 @@ def predict_signal(ticker: str):
         raise HTTPException(status_code=500, detail="Model file 'trading_model.pkl' not found.")
 
     try:
-        # Last 60 days ka data fetch karein taaki MACD (26) aur EMA (21) properly calculate ho sakein
-        df = yf.download(ticker, period="60d", interval="1d", progress=False)
+        # 6 months ka data taaki chart mein achhi candles dikhein
+        df = yf.download(ticker, period="6mo", interval="1d", progress=False)
         
         if df.empty:
             raise HTTPException(status_code=404, detail=f"No data found for ticker: {ticker}")
@@ -42,7 +40,6 @@ def predict_signal(ticker: str):
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
 
-        # Wahi exact indicators calculate karein jo training mein use hue the
         df['RSI'] = ta.rsi(df['Close'], length=14)
         df['EMA_9'] = ta.ema(df['Close'], length=9)
         df['EMA_21'] = ta.ema(df['Close'], length=21)
@@ -59,15 +56,24 @@ def predict_signal(ticker: str):
         if df.empty:
             raise HTTPException(status_code=400, detail="Not enough data to calculate indicators.")
 
-        # Latest candle (aaj ka data) nikalna
         latest = df.iloc[-1:]
         features = ['RSI', 'EMA_9', 'EMA_21', 'MACD', 'MACD_Signal', 'ATR', 'Volume', 'Daily_Return']
         X_latest = latest[features]
 
-        # Prediction & Confidence
         prediction = int(model.predict(X_latest)[0])
         probabilities = model.predict_proba(X_latest)[0]
         confidence = round(float(probabilities[prediction]) * 100, 2)
+
+        # TradingView Lightweight Chart ke liye Candlestick data
+        candles = []
+        for idx, row in df.tail(90).iterrows():
+            candles.append({
+                "time": idx.strftime("%Y-%m-%d"),
+                "open": round(float(row["Open"]), 2),
+                "high": round(float(row["High"]), 2),
+                "low": round(float(row["Low"]), 2),
+                "close": round(float(row["Close"]), 2),
+            })
 
         return {
             "ticker": ticker.upper(),
@@ -80,7 +86,8 @@ def predict_signal(ticker: str):
                 "EMA_21": round(float(latest['EMA_21'].values[0]), 2),
                 "MACD": round(float(latest['MACD'].values[0]), 2),
                 "ATR": round(float(latest['ATR'].values[0]), 2),
-            }
+            },
+            "candles": candles
         }
 
     except HTTPException as he:
