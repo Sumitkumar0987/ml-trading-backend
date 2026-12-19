@@ -3,5 +3,5 @@ uvicorn
 yfinance
 pandas
 pandas_ta
-scikit-learn
+scikit-learn==1.6.1
 joblib
